@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Markdown Arcade — Sokoban</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --ink: #c9d1d9;
+    --dim: #8b949e;
+    --accent: #58e6a0;
+    --wall: #30363d;
+    --wall-edge: #484f58;
+    --floor: #161b22;
+    --box: #d29922;
+    --box-done: #58e6a0;
+    --goal: #5a3b6b;
+    --player: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    line-height: 1.7;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1, h2, h3 { line-height: 1.3; }
+  h1 { color: var(--accent); border-bottom: 1px solid var(--wall); padding-bottom: 8px; }
+  h2 { margin-top: 40px; }
+  a { color: var(--player); }
+  p { color: var(--ink); }
+  .hint { color: var(--dim); font-size: 0.9em; }
+  code.inline { background: var(--panel); padding: 1px 5px; border-radius: 4px; color: var(--accent); }
+
+  .game {
+    background: var(--panel);
+    border: 1px solid var(--wall);
+    border-radius: 10px;
+    padding: 16px;
+    margin: 20px 0;
+    outline: none;
+    transition: border-color .15s;
+  }
+  .game:focus, .game.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .game-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 12px; font-size: 0.85em; color: var(--dim);
+  }
+  .game-head .title { color: var(--accent); font-weight: bold; letter-spacing: .05em; }
+  .status { display: flex; gap: 16px; align-items: center; }
+  .status .clear { color: var(--box-done); font-weight: bold; opacity: 0; transition: opacity .2s; }
+  .status .clear.show { opacity: 1; }
+  button {
+    background: var(--wall); color: var(--ink); border: 1px solid var(--wall-edge);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; font-family: inherit; font-size: .85em;
+  }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+
+  .board { display: grid; gap: 2px; justify-content: start; user-select: none; }
+  .cell {
+    width: 30px; height: 30px; border-radius: 4px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 16px; position: relative;
+  }
+  .cell.wall { background: var(--wall); border: 1px solid var(--wall-edge); }
+  .cell.floor { background: var(--floor); }
+  .cell.void { background: transparent; }
+  .cell.goal { background: var(--floor); }
+  .cell.goal::after {
+    content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid var(--accent); opacity: .6;
+  }
+  .obj {
+    width: 22px; height: 22px; border-radius: 5px; position: relative; z-index: 1;
+  }
+  .obj.player { background: var(--player); border-radius: 50%; box-shadow: 0 0 8px var(--player); }
+  .obj.box { background: var(--box); border: 2px solid #b07d12; }
+  .obj.box.done { background: var(--box-done); border-color: #2ea043; box-shadow: 0 0 8px var(--box-done); }
+
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 24px; flex-wrap: wrap; }
+  .toolbar input[type=file] { color: var(--dim); font-size: .85em; }
+  .foot { margin-top: 60px; color: var(--dim); font-size: .8em; border-top: 1px solid var(--wall); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="toolbar">
+    <strong style="color:var(--accent)">⚡ Markdown Arcade — Sokoban</strong>
+    <label class="hint">.md を読み込む: <input type="file" id="file" accept=".md,.markdown,.txt"></label>
+    <button id="reload">サンプルに戻す</button>
+  </div>
+  <div id="content"></div>
+  <div class="foot">
+    操作: ステージをクリックして選択 → 矢印キー / WASD で移動。R でリセット。<br>
+    全ての箱 <span style="color:var(--box)">■</span> をゴール ◌ に乗せるとクリア。
+  </div>
+</div>
+
+<script>
+// ============================================================
+//  サンプル Markdown（md がそのままゲーム定義になる）
+// ============================================================
+const SAMPLE_MD = `
+# Markdown Arcade — 倉庫番
+
+この文章は普通の Markdown。その下のコードブロックが**遊べるステージ**になります。
+プレイヤー \`@\` を動かして、箱 \`$\` を全部ゴール \`.\` に乗せましょう。
+
+| 記号 | 意味 |
+|---|---|
+| \`#\` | 壁 |
+| \`-\` | 床 |
+| \`@\` | プレイヤー |
+| \`$\` | 箱 |
+| \`.\` | ゴール |
+
+## Stage 1 — まずは1個
+
+\`\`\`game:sokoban
+#######
+#@--$.#
+#######
+\`\`\`
+
+## Stage 2 — 押しすぎ注意
+
+壁際に箱を押し込むと戻せません。R でやり直せます。
+
+\`\`\`game:sokoban
+#########
+#@--$--.#
+#---$--.#
+#########
+\`\`\`
+
+## Stage 3 — 曲がり角
+
+\`\`\`game:sokoban
+#######
+#.--@-#
+#-###-#
+#-$---#
+#---###
+######-
+\`\`\`
+
+地の文・表・ステージが 1 つの md に同居しているのがポイントです。
+`;
+
+// ============================================================
+//  ごく軽量な Markdown レンダラ（見出し/表/段落/コード + game ブロック）
+// ============================================================
+function escapeHtml(s){return s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
+// url は escapeHtml 済み（& < > は変換済み）。属性を抜け出せないよう引用符も潰し、
+// http/https/相対以外のスキーム（javascript: 等）は無効化する。
+function safeUrl(url){
+  const scheme = (url.match(/^\s*([a-z][a-z0-9+.\-]*):/i) || [])[1];
+  if (scheme && !/^https?$/i.test(scheme)) return "#";
+  return url.replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function inline(s){
+  return escapeHtml(s)
+    .replace(/`([^`]+)`/g,'<code class="inline">$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,(m,text,url)=>`<a href="${safeUrl(url)}">${text}</a>`);
+}
+
+function renderMarkdown(md){
+  const lines = md.replace(/\r/g,"").split("\n");
+  const out = [];
+  const games = [];
+  let i = 0;
+  while (i < lines.length){
+    const line = lines[i];
+
+    // game ブロック
+    const fence = line.match(/^```game:(\w+)\s*$/);
+    if (fence){
+      const type = fence[1];
+      const body = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) { body.push(lines[i]); i++; }
+      i++; // closing fence
+      const id = "game-" + games.length;
+      games.push({ id, type, source: body.join("\n") });
+      out.push(`<div class="game" id="${id}" tabindex="0"></div>`);
+      continue;
+    }
+    // 通常のコードブロック
+    if (/^```/.test(line)){
+      const body = []; i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) { body.push(lines[i]); i++; }
+      i++;
+      out.push(`<pre><code>${escapeHtml(body.join("\n"))}</code></pre>`);
+      continue;
+    }
+    // 見出し
+    let m;
+    if ((m = line.match(/^(#{1,6})\s+(.*)$/))){
+      const lv = m[1].length; out.push(`<h${lv}>${inline(m[2])}</h${lv}>`); i++; continue;
+    }
+    // 表
+    if (/^\|.*\|$/.test(line) && i+1<lines.length && /^\|[-:\s|]+\|$/.test(lines[i+1])){
+      const head = line.split("|").slice(1,-1).map(c=>`<th>${inline(c.trim())}</th>`).join("");
+      i += 2;
+      const rows = [];
+      while (i<lines.length && /^\|.*\|$/.test(lines[i])){
+        rows.push("<tr>"+lines[i].split("|").slice(1,-1).map(c=>`<td>${inline(c.trim())}</td>`).join("")+"</tr>");
+        i++;
+      }
+      out.push(`<table style="border-collapse:collapse;margin:12px 0"><thead><tr>${head}</tr></thead><tbody>${rows.join("")}</tbody></table>`);
+      continue;
+    }
+    // 空行
+    if (line.trim()===""){ i++; continue; }
+    // 段落（連続行をまとめる）
+    const para = [line]; i++;
+    while (i<lines.length && lines[i].trim()!=="" && !/^(#{1,6}\s|```|\|)/.test(lines[i])){ para.push(lines[i]); i++; }
+    out.push(`<p>${inline(para.join(" "))}</p>`);
+  }
+  return { html: out.join("\n"), games };
+}
+
+// 表のセル枠線（簡易）
+const styleExtra = document.createElement("style");
+styleExtra.textContent = "table td,table th{border:1px solid var(--wall);padding:4px 10px;text-align:left}pre{background:var(--panel);padding:12px;border-radius:8px;overflow:auto}";
+document.head.appendChild(styleExtra);
+
+// ============================================================
+//  Sokoban エンジン
+// ============================================================
+const DIRS = {
+  ArrowUp:[0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0],
+  w:[0,-1], s:[0,1], a:[-1,0], d:[1,0], W:[0,-1], S:[0,1], A:[-1,0], D:[1,0]
+};
+
+class Sokoban {
+  constructor(el, source){
+    this.el = el;
+    this.parse(source);
+    this.moves = 0;
+    this.build();
+    this.render();
+  }
+  parse(source){
+    const rows = source.split("\n").filter(r=>r.length>0);
+    this.w = Math.max(...rows.map(r=>r.length));
+    this.walls=[]; this.goals=new Set(); this.boxes=new Set(); this.voids=new Set();
+    this.h = rows.length;
+    for (let y=0;y<rows.length;y++){
+      const wr=[];
+      for (let x=0;x<this.w;x++){
+        const raw = rows[y][x];               // 行末より右は undefined
+        // 行のパディングや空白はマップ外＝通行不可の void として扱う（床は "-" のみ）
+        if (raw===undefined || raw===" "){ this.voids.add(x+","+y); wr.push(false); continue; }
+        wr.push(raw==="#");
+        if (raw==="." || raw==="*") this.goals.add(x+","+y);
+        if (raw==="$" || raw==="*") this.boxes.add(x+","+y);
+        if (raw==="@") this.px=x, this.py=y;
+      }
+      this.walls.push(wr);
+    }
+    this.start = { boxes:new Set(this.boxes), px:this.px, py:this.py };
+  }
+  reset(){
+    this.boxes = new Set(this.start.boxes);
+    this.px = this.start.px; this.py = this.start.py;
+    this.moves = 0; this.render();
+  }
+  isWall(x,y){ return y<0||y>=this.h||x<0||x>=this.w||this.walls[y][x]||this.voids.has(x+","+y); }
+  move(dx,dy){
+    if (this.won()) return;
+    const nx=this.px+dx, ny=this.py+dy;
+    if (this.isWall(nx,ny)) return;
+    const key=nx+","+ny;
+    if (this.boxes.has(key)){
+      const bx=nx+dx, by=ny+dy, bkey=bx+","+by;
+      if (this.isWall(bx,by) || this.boxes.has(bkey)) return; // 押せない
+      this.boxes.delete(key); this.boxes.add(bkey);
+    }
+    this.px=nx; this.py=ny; this.moves++;
+    this.render();
+  }
+  // 仕様どおり「全ての箱が goal 上」で判定。箱と goal の枚数不一致な自作面での誤判定を防ぐ。
+  won(){
+    if (this.goals.size===0 || this.boxes.size!==this.goals.size) return false;
+    for (const b of this.boxes) if (!this.goals.has(b)) return false;
+    return true;
+  }
+  build(){
+    this.el.innerHTML = `
+      <div class="game-head">
+        <span class="title">SOKOBAN</span>
+        <span class="status">
+          <span>手数: <b class="mv">0</b></span>
+          <span class="clear">✦ CLEAR! ✦</span>
+          <button class="rst">↺ Reset (R)</button>
+        </span>
+      </div>
+      <div class="board"></div>`;
+    this.board = this.el.querySelector(".board");
+    this.mv = this.el.querySelector(".mv");
+    this.clearEl = this.el.querySelector(".clear");
+    this.board.style.gridTemplateColumns = `repeat(${this.w}, 30px)`;
+    this.el.querySelector(".rst").addEventListener("click",(e)=>{e.stopPropagation();this.reset();});
+  }
+  render(){
+    this.board.innerHTML = "";
+    const won = this.won();
+    for (let y=0;y<this.h;y++){
+      for (let x=0;x<this.w;x++){
+        const cell=document.createElement("div");
+        const isGoal=this.goals.has(x+","+y);
+        const isVoid=this.voids.has(x+","+y);
+        cell.className = "cell " + (isVoid?"void":(this.walls[y][x]?"wall":(isGoal?"goal":"floor")));
+        if (this.boxes.has(x+","+y)){
+          const o=document.createElement("div");
+          o.className="obj box"+(isGoal?" done":"");
+          cell.appendChild(o);
+        } else if (this.px===x && this.py===y){
+          const o=document.createElement("div"); o.className="obj player"; cell.appendChild(o);
+        }
+        this.board.appendChild(cell);
+      }
+    }
+    this.mv.textContent = this.moves;
+    this.clearEl.classList.toggle("show", won);
+  }
+  key(e){
+    if (e.key==="r"||e.key==="R"){ this.reset(); return true; }
+    if (DIRS[e.key]){ this.move(...DIRS[e.key]); return true; }
+    return false;
+  }
+}
+
+// ============================================================
+//  ブートストラップ
+// ============================================================
+let active = null;
+const ENGINES = { sokoban: Sokoban };
+
+function load(md){
+  const { html, games } = renderMarkdown(md);
+  const content = document.getElementById("content");
+  content.innerHTML = html;
+  const instances = [];
+  for (const g of games){
+    const el = document.getElementById(g.id);
+    const Engine = ENGINES[g.type];
+    if (!Engine){ el.innerHTML = `<em style="color:#f85149">未対応のゲーム種別: ${g.type}</em>`; continue; }
+    const inst = new Engine(el, g.source);
+    instances.push({ el, inst });
+    el.addEventListener("click", ()=>setActive(el, inst));
+    el.addEventListener("focus", ()=>setActive(el, inst));
+  }
+  if (instances.length) setActive(instances[0].el, instances[0].inst);
+}
+
+function setActive(el, inst){
+  document.querySelectorAll(".game.active").forEach(g=>g.classList.remove("active"));
+  el.classList.add("active");
+  active = inst;
+}
+
+const GAME_KEYS = new Set(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","w","a","s","d","W","A","S","D","r","R"]);
+document.addEventListener("keydown",(e)=>{
+  if (!active) return;
+  if (GAME_KEYS.has(e.key)){
+    if (active.key(e)) e.preventDefault();
+  }
+});
+
+document.getElementById("file").addEventListener("change",(e)=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader(); r.onload=()=>load(r.result); r.readAsText(f);
+});
+document.getElementById("reload").addEventListener("click",()=>load(SAMPLE_MD));
+
+load(SAMPLE_MD);
+</script>
+</body>
+</html>
