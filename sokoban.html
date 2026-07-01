@@ -68,6 +68,7 @@
   }
   .cell.wall { background: var(--wall); border: 1px solid var(--wall-edge); }
   .cell.floor { background: var(--floor); }
+  .cell.void { background: transparent; }
   .cell.goal { background: var(--floor); }
   .cell.goal::after {
     content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%;
@@ -154,11 +155,18 @@ const SAMPLE_MD = `
 //  ごく軽量な Markdown レンダラ（見出し/表/段落/コード + game ブロック）
 // ============================================================
 function escapeHtml(s){return s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
+// url は escapeHtml 済み（& < > は変換済み）。属性を抜け出せないよう引用符も潰し、
+// http/https/相対以外のスキーム（javascript: 等）は無効化する。
+function safeUrl(url){
+  const scheme = (url.match(/^\s*([a-z][a-z0-9+.\-]*):/i) || [])[1];
+  if (scheme && !/^https?$/i.test(scheme)) return "#";
+  return url.replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
 function inline(s){
   return escapeHtml(s)
     .replace(/`([^`]+)`/g,'<code class="inline">$1</code>')
     .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2">$1</a>');
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,(m,text,url)=>`<a href="${safeUrl(url)}">${text}</a>`);
 }
 
 function renderMarkdown(md){
@@ -241,16 +249,18 @@ class Sokoban {
   parse(source){
     const rows = source.split("\n").filter(r=>r.length>0);
     this.w = Math.max(...rows.map(r=>r.length));
-    this.walls=[]; this.goals=new Set(); this.boxes=new Set();
+    this.walls=[]; this.goals=new Set(); this.boxes=new Set(); this.voids=new Set();
     this.h = rows.length;
     for (let y=0;y<rows.length;y++){
       const wr=[];
       for (let x=0;x<this.w;x++){
-        const c = rows[y][x] || " ";
-        wr.push(c==="#");
-        if (c==="." || c==="*" ) this.goals.add(x+","+y);
-        if (c==="$" || c==="*") this.boxes.add(x+","+y);
-        if (c==="@") this.px=x, this.py=y;
+        const raw = rows[y][x];               // 行末より右は undefined
+        // 行のパディングや空白はマップ外＝通行不可の void として扱う（床は "-" のみ）
+        if (raw===undefined || raw===" "){ this.voids.add(x+","+y); wr.push(false); continue; }
+        wr.push(raw==="#");
+        if (raw==="." || raw==="*") this.goals.add(x+","+y);
+        if (raw==="$" || raw==="*") this.boxes.add(x+","+y);
+        if (raw==="@") this.px=x, this.py=y;
       }
       this.walls.push(wr);
     }
@@ -261,7 +271,7 @@ class Sokoban {
     this.px = this.start.px; this.py = this.start.py;
     this.moves = 0; this.render();
   }
-  isWall(x,y){ return y<0||y>=this.h||x<0||x>=this.w||this.walls[y][x]; }
+  isWall(x,y){ return y<0||y>=this.h||x<0||x>=this.w||this.walls[y][x]||this.voids.has(x+","+y); }
   move(dx,dy){
     if (this.won()) return;
     const nx=this.px+dx, ny=this.py+dy;
@@ -275,7 +285,12 @@ class Sokoban {
     this.px=nx; this.py=ny; this.moves++;
     this.render();
   }
-  won(){ for (const g of this.goals) if (!this.boxes.has(g)) return false; return this.goals.size>0; }
+  // 仕様どおり「全ての箱が goal 上」で判定。箱と goal の枚数不一致な自作面での誤判定を防ぐ。
+  won(){
+    if (this.goals.size===0 || this.boxes.size!==this.goals.size) return false;
+    for (const b of this.boxes) if (!this.goals.has(b)) return false;
+    return true;
+  }
   build(){
     this.el.innerHTML = `
       <div class="game-head">
@@ -300,7 +315,8 @@ class Sokoban {
       for (let x=0;x<this.w;x++){
         const cell=document.createElement("div");
         const isGoal=this.goals.has(x+","+y);
-        cell.className = "cell " + (this.isWall(x,y)?"wall":(isGoal?"goal":"floor"));
+        const isVoid=this.voids.has(x+","+y);
+        cell.className = "cell " + (isVoid?"void":(this.walls[y][x]?"wall":(isGoal?"goal":"floor")));
         if (this.boxes.has(x+","+y)){
           const o=document.createElement("div");
           o.className="obj box"+(isGoal?" done":"");
